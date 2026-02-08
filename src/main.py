@@ -1,6 +1,8 @@
 import cv2 # OpenCV - Only for video capture and display
 import argparse
 from utils import * # Define custom CV functions in utils.py
+import task1
+import matplotlib.pyplot as plt
 
 def main():
     parser = argparse.ArgumentParser(description="AR Tag Detection and Overlay")
@@ -22,16 +24,16 @@ def main():
         if not ret:
             break
 
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        
-        cv2.imshow("Frame", gray)
+        frame = task1.rgb_to_bin(frame)
+        frame = task1.edge_by_xor(frame)
+
+        cv2.imshow("Frame", frame)
         
         if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
-
-            
+            break            
     cap.release()
     cv2.destroyAllWindows()
+
 
 if __name__ == "__main__":
     main()
