@@ -86,181 +86,6 @@ def get_edge_map(magnitude, top_percentile=99):
     edge_map = magnitude*(magnitude > threshold)
     return edge_map
 
-def get_normalized_edges(magnitude, orientation, percentile=95):
-    # Step 3.1: Threshold by percentile (keep top 25-30%)
-    edge_mask = (get_edge_map(magnitude, percentile)).astype(bool)
-    
-    # Extract coordinates and their corresponding data
-    y_coords, x_coords = np.where(edge_mask, magnitude, 0).nonzero()
-    grad_angles = orientation[edge_mask]
-    
-    # Step 3.2: Normalize orientation to [0, pi)
-    # Edge direction is perpendicular to gradient direction
-    # edge_angles = (grad_angles + np.pi/2) % np.pi
-    
-    return x_coords, y_coords, grad_angles
-
-def find_line_clusters(magnitude, orientation, num_bins=32, rho_res=2):
-    x, y, angles = get_normalized_edges(magnitude, orientation)
-
-    # Step 3.3: Orientation binning
-    bin_edges = np.linspace(0, np.pi, num_bins + 1)
-    bin_indices = np.digitize(angles, bin_edges) - 1
-    
-    all_line_clusters = []
-    
-    for b in range(num_bins):
-        # Filter pixels in this orientation bin
-        mask = (bin_indices == b)
-        if not np.any(mask): continue
-        
-        bx, by = x[mask], y[mask]
-        theta_mean = np.mean(angles[mask])
-        
-        # Step 3.4: Compute rho for each pixel
-        # rho = x*cos(theta) + y*sin(theta)
-        rhos = bx * np.cos(theta_mean) + by * np.sin(theta_mean)
-        
-        # Simple 1D clustering on rho using a histogram or sorting
-        # Here we use a histogram to find peaks (potential lines)
-        counts, edges = np.histogram(rhos, bins=max(1, int((np.max(rhos)-np.min(rhos))/rho_res)))
-        # print(counts)
-        # Select histogram bins whose counts lie in the top 10 percentile
-        if counts.size == 0:
-            peaks = np.array([], dtype=int)
-        else:
-            thresh = np.percentile(counts, 90)
-            peaks = np.where(counts >= thresh)[0]
-        # print(f"Bin {b}: Found {len(peaks)} peaks in rho histogram with {len(bx)} points.")
-        
-        for p in peaks:
-            rho_min, rho_max = edges[p], edges[p+1]
-            cluster_mask = (rhos >= rho_min) & (rhos <= rho_max)
-            all_line_clusters.append({
-                'x': bx[cluster_mask], 'y': by[cluster_mask], 
-                'theta': theta_mean, 'rho_bin': (rho_min + rho_max)/2
-            })
-            # print(f"Bin {b}: Found cluster with {np.sum(cluster_mask)} points, theta={theta_mean:.2f}, rho_bin={(rho_min + rho_max)/2:.2f}")
-            
-    return all_line_clusters
-
-def extract_segments(clusters, min_support=50):
-    segments = []
-    
-    for c in clusters:
-        if len(c['x']) < min_support: continue
-        
-        # Step 3.5: Total Least Squares (using Centroid and SVD logic)
-        mx, my = np.mean(c['x']), np.mean(c['y'])
-        dx, dy = c['x'] - mx, c['y'] - my
-        
-        # Covariance matrix to find the direction of best fit
-        cov = np.cov(dx, dy)
-        if cov.ndim < 2: continue # Skip if singular
-        
-        eigenvalues, eigenvectors = np.linalg.eigh(cov)
-        direction = eigenvectors[:, np.argmax(eigenvalues)] # Principal component
-        
-        # Step 3.6: Project points to find endpoints
-        projections = dx * direction[0] + dy * direction[1]
-        t_min, t_max = np.min(projections), np.max(projections)
-        
-        p1 = np.array([mx + t_min * direction[0], my + t_min * direction[1]])
-        p2 = np.array([mx + t_max * direction[0], my + t_max * direction[1]])
-        
-        segments.append({'p1': p1, 'p2': p2, 'support': len(c['x'])})
-        
-    return segments
-
-def intersect_lines(rho1, theta1, rho2, theta2, eps=1e-4):
-    """Return intersection point (x,y) of two lines given in Hesse normal form:
-    x*cos(theta) + y*sin(theta) = rho.
-
-    Returns None if lines are (nearly) parallel or inputs are missing.
-    """
-    if rho1 is None or theta1 is None or rho2 is None or theta2 is None:
-        return None
-    c1, s1 = np.cos(theta1), np.sin(theta1)
-    c2, s2 = np.cos(theta2), np.sin(theta2)
-    det = c1 * s2 - s1 * c2
-    if abs(det) < eps:
-        return None
-    x = (rho1 * s2 - rho2 * s1) / det
-    y = (-rho1 * c2 + rho2 * c1) / det
-    return np.array([x, y], dtype=float)
-
-def build_intersection_graph(segments, img_shape, dist_tol=10):
-    # 4.1 Prune segments (length/support threshold)
-    # Using 5% of image diagonal as a minimum length heuristic
-    diag = np.sqrt(img_shape[0]**2 + img_shape[1]**2)
-    pruned = [s for s in segments if np.linalg.norm(s['p1'] - s['p2']) > (0.02 * diag)]
-    
-    n = len(pruned)
-    intersections = {} # Key: (i, j), Value: point
-    adj = [[] for _ in range(n)] # Adjacency list for the graph
-
-    # 4.2 Compute all pairs
-    for i in range(n):
-        for j in range(i + 1, n):
-            s1, s2 = pruned[i], pruned[j]
-            
-            # Intersection of infinite lines
-            pt = intersect_lines(s1.get('rho'), s1.get('theta'), s2.get('rho'), s2.get('theta'))
-            if pt is None:
-                continue
-            
-            # Check if intersection is "near" the segments (within tolerance)
-            # This ensures we are catching corners, not random crosses far away
-            if is_near_segment(pt, s1, dist_tol) and is_near_segment(pt, s2, dist_tol):
-                intersections[(i, j)] = pt
-                adj[i].append(j)
-                adj[j].append(i)
-                
-    return pruned, adj, intersections
-
-def is_near_segment(pt, seg, tol):
-    # Check if point is within 'tol' distance of the finite segment p1-p2
-    p1, p2 = seg['p1'], seg['p2']
-    # Vector projection logic
-    v = p2 - p1
-    w = pt - p1
-    t = np.dot(w, v) / np.dot(v, v)
-    if -tol/np.linalg.norm(v) <= t <= 1 + tol/np.linalg.norm(v):
-        dist = np.linalg.norm(pt - (p1 + np.clip(t, 0, 1) * v))
-        return dist < tol
-    return False
-
-def find_4_cycles(adj, intersections):
-    quads = []
-    n = len(adj)
-    
-    # 4.3 Search for cycles: a-b-c-d-a
-    for a in range(n):
-        for b in adj[a]:
-            for c in adj[b]:
-                if c == a: continue
-                for d in adj[c]:
-                    if d == b or d == a: continue
-                    if a in adj[d]: # Cycle closed!
-                        # 4.4 Extract corners
-                        # Sort indices to avoid duplicate quads (a-b-c-d vs b-c-d-a)
-                        nodes = tuple(sorted((a, b, c, d)))
-                        # Get the 4 intersection points between consecutive segments
-                        pts = [
-                            get_inter(a, b, intersections),
-                            get_inter(b, c, intersections),
-                            get_inter(c, d, intersections),
-                            get_inter(d, a, intersections)
-                        ]
-                        quads.append({'nodes': nodes, 'corners': np.array(pts)})
-    
-    # Remove duplicates from cyclic permutations
-    unique_quads = {q['nodes']: q['corners'] for q in quads}.values()
-    return list(unique_quads)
-
-def get_inter(i, j, inter_dict):
-    return inter_dict.get((min(i, j), max(i, j)))
-
 def get_binary_edge_map(binary):
     
     # 2. Morphological Gradient (Manual 3x3 Dilation/Erosion)
@@ -395,7 +220,7 @@ def find_curvature_peaks(path, window=12, peak_threshold=0.15):
         
         m1, m2 = np.linalg.norm(v1), np.linalg.norm(v2)
         if m1 == 0 or m2 == 0: continue
-            
+
         cos_theta = np.dot(v1, v2) / (m1 * m2)
         scores[i] = 1.0 - np.clip(cos_theta, -1.0, 1.0)
 
@@ -411,8 +236,45 @@ def find_curvature_peaks(path, window=12, peak_threshold=0.15):
         
         if is_peak and scores[i] > peak_threshold:
             corners.append(path[i])
-            
+
     return corners
+
+def has_decent_angles(corners, lo_threshold_deg=30, hi_threshold_deg=150):
+    lo_threshold, hi_threshold = np.deg2rad(lo_threshold_deg), np.deg2rad(hi_threshold_deg)
+    cross_sign = None
+
+    for i in range(4):
+        prev = corners[(i - 1) % 4]
+        curr = corners[i]
+        next = corners[(i + 1) % 4]
+
+        v1 = (np.float64)(prev - curr)
+        v2 = (np.float64)(next - curr)
+
+        cross_z = v1[0] * v2[1] - v1[1] * v2[0]
+
+        if np.isclose(cross_z, 0):
+            return False  # collinear → not strictly convex
+
+        sign = np.sign(cross_z)
+
+        if cross_sign is None:
+            cross_sign = sign
+        elif sign != cross_sign:
+            return False  # concave or self-intersecting
+
+        # normalize
+        v1 /= np.linalg.norm(v1)
+        v2 /= np.linalg.norm(v2)
+
+        # angle between vectors
+        angle = np.arccos(np.clip(np.dot(v1, v2), -1.0, 1.0))
+
+        if angle < lo_threshold or angle > hi_threshold:
+            return False  # sharp orb blunt corner found
+
+    return True
+
 
 def process_frame(frame_color):
     # 1. Preprocessing
@@ -439,13 +301,58 @@ def process_frame(frame_color):
                     for pt in path:
                         output_img[pt[1]][pt[0]] = [255, 0, 0]
                         
-                    corners = find_curvature_peaks(path)
+                    corners = np.array(find_curvature_peaks(path))
+                    # Sort corners in clockwise order
+                    centroid = np.mean(corners, axis=0)
+                    angles = np.arctan2(corners[:, 1] - centroid[1], corners[:, 0] - centroid[0])
+                    corners = corners[np.argsort(angles)]
                     
                     # 4. If exactly 4 corners, highlight as a candidate
                     if len(corners) == 4:
+                        print(f"Found quad with corners: {corners}")
+                        if not has_decent_angles(corners):
+                            continue
+                        if not verify_tag_polarity(binary, np.array(corners)):
+                            continue
+
                         pts = np.array(corners, np.int32).reshape((-1, 1, 2))
                         cv2.polylines(output_img, [pts], True, (0, 255, 0), 2)
                         for c in corners:
                             cv2.circle(output_img, (int(c[0]), int(c[1])), 5, (0, 0, 255), -1)
                             
     return output_img
+
+def verify_tag_polarity(binary, corners, edge_depth=5):
+    """
+    Checks if the edges of the quad are actually the thick black border.
+    """
+    # 1. Sort corners clockwise
+    centroid = np.mean(corners, axis=0)
+    
+    h, w = binary.shape
+    black_pixel_count = 0
+    
+    # 2. Check the midpoint of each of the 4 edges
+    for i in range(4):
+        p1 = corners[i]
+        p2 = corners[(i + 1) % 4]
+        mid = (p1 + p2) / 2
+        
+        # We sample a small 3x3 patch at the midpoint
+        # Since our 'walk' was on the outermost edge, 'mid' is on the black/white boundary
+        # Let's look 2-3 pixels 'inward' towards the centroid
+        vec_to_center = centroid - mid
+        vec_to_center /= np.linalg.norm(vec_to_center)
+
+        edge_depth = np.linalg.norm(p1 - p2) / 8
+        
+        sample_pt = mid + vec_to_center * edge_depth
+        sx, sy = int(sample_pt[0]), int(sample_pt[1])
+        if 0 <= sx < w and 0 <= sy < h:
+            if binary[sy, sx] == 0: # If it's black
+                black_pixel_count += 1
+
+    # If most of our inward samples are black, it's the tag border!
+    # (4 edges * edge_depth samples = 20 possible black hits)
+    return black_pixel_count > 3
+

@@ -30,6 +30,7 @@ def main():
         frame = task1.process_frame(frame)
 
         cv2.imshow("Frame", frame)
+        
         c = cv2.waitKey(1) & 0xFF
         if c == ord('q'):
             break            
