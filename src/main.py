@@ -4,6 +4,7 @@ from utils import * # Define custom CV functions in utils.py
 import task1
 import matplotlib.pyplot as plt
 
+
 def main():
     parser = argparse.ArgumentParser(description="AR Tag Detection and Overlay")
     parser.add_argument("--video", type=str, help="Path to video file. If not provided, webcam (0) is used.", default=None)
@@ -24,12 +25,13 @@ def main():
         if not ret:
             break
 
-        frame = task1.rgb_to_bin(frame)
-        frame = task1.edge_by_xor(frame)
+        # frame = task1.rgb_to_bin(frame)
+        # frame = task1.edge_by_xor(frame)
+        frame = task1.process_frame(frame)
 
         cv2.imshow("Frame", frame)
-        
-        if cv2.waitKey(1) & 0xFF == ord('q'):
+        c = cv2.waitKey(1) & 0xFF
+        if c == ord('q'):
             break            
     cap.release()
     cv2.destroyAllWindows()
@@ -37,3 +39,14 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+# 1. find edge pixels
+# 2. make lines
+# 3. filter them based on thick border edge
+# 4. cluster them
+# 5. find intersections
+# 6. make quads
+# 7. filter quads based on interior being dark
+# 8. find homography
