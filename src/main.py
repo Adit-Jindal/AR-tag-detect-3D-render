@@ -1,7 +1,7 @@
 import cv2 # OpenCV - Only for video capture and display
 import argparse
 from utils import * # Define custom CV functions in utils.py
-import task1
+import detect
 import matplotlib.pyplot as plt
 
 
@@ -27,7 +27,7 @@ def main():
 
         # frame = task1.rgb_to_bin(frame)
         # frame = task1.edge_by_xor(frame)
-        frame = task1.process_frame(frame)
+        frame = detect.process_frame(frame)
 
         cv2.imshow("Frame", frame)
         

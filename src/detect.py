@@ -1,90 +1,17 @@
 import numpy as np
 import cv2
 
-def rgb_to_gray(frame):
-    """
-    Converts RGB to grayscale using the luminosity method.
-
-    Parameter : numpy array of shape (H, W, 3) representing the RGB image.
-    """
-    weights = np.array([0.114, 0.587, 0.299], dtype=np.float32)
-    gray = frame @ weights
-    return gray.astype(np.float32) / 255.0
-
 def rgb_to_bin(frame):
     """
     Converts RGB to binary using a simple thresholding method.
 
     Parameter : numpy array of shape (H, W, 3) representing the RGB image.
     """
-    gray = rgb_to_gray(frame)
+    weights = np.array([0.114, 0.587, 0.299], dtype=np.float32)
+    gray = frame @ weights
+    gray = gray.astype(np.float32) / 255.0
     result = (gray > 0.8).astype(np.float32)
     return result
-
-def convolve(image, kernel):
-    kH, kW = kernel.shape
-    pH = kH//2
-    pW = kW//2
-    padded_img = np.pad(image, ((pH, pH), (pW, pW)), mode='constant', constant_values=0)
-    result = np.zeros_like(image, dtype=np.float32)
-    for i in range(image.shape[0]):
-        for j in range(image.shape[1]):
-            reg = padded_img[i:i+kH, j:j+kW]
-            result[i,j] = np.sum(reg*kernel)
-    return result
-
-def gaussian(size=5, var=1.0):
-    k = size//2
-    x,y = np.mgrid[-k:k+1, -k:k+1]
-    g = np.exp(-(x**2 + y**2)/(2*var**2))
-    return g/g.sum()
-
-sobel_x = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], dtype=np.float32)
-sobel_y = np.array([[-1,-2,-1],[0,0,0],[1,2,1]], dtype=np.float32)
-
-def edge_by_xor(image):
-    """
-    Expects a binary image
-
-    Depends on the binarisation for filtering for now, can be changed later
-    """
-    shifted_img = image[1:, 1:]
-    original = image[:-1, :-1]
-    edges = np.logical_xor(shifted_img, original)
-    return edges.astype(np.float32)
-
-def compute_gradients(image):
-    # Define Sobel Kernels
-    Kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]])
-    Ky = np.array([[-1, -2, -1], [ 0,  0,  0], [ 1,  2,  1]])
-    
-    # Manual Convolution using NumPy slicing
-    # We pad the image to keep the output the same size
-    padded = np.pad(image, ((1, 1), (1, 1)), mode='edge')
-    Gx = np.zeros_like(image, dtype=float)
-    Gy = np.zeros_like(image, dtype=float)
-
-    for i in range(3):
-        for j in range(3):
-            region = padded[i : i + image.shape[0], j : j + image.shape[1]]
-            Gx += region * Kx[i, j]
-            Gy += region * Ky[i, j]
-
-    # 3. Gradient Magnitude
-    magnitude = np.sqrt(Gx**2 + Gy**2)
-    
-    # 4. Gradient Orientation (in Radians)
-    # This helps identify the 'tilt' of the edges later
-    # Map angle to the half-circle range [0, pi)
-    orientation = np.mod(np.arctan2(Gy, Gx), np.pi)
-    
-    return magnitude, orientation
-
-def get_edge_map(magnitude, top_percentile=99):
-    # Thresholding: Only keep the strongest edges
-    threshold = np.percentile(magnitude, top_percentile)
-    edge_map = magnitude*(magnitude > threshold)
-    return edge_map
 
 def get_binary_edge_map(binary):
     
@@ -160,7 +87,7 @@ def walk_perimeter(edge_map, start_pos, global_visited):
     
     last_dir_idx = 0 
 
-    for _ in range(20000):
+    for _ in range(10000):
         path.append(tuple(curr))
         x, y = curr
         
@@ -275,15 +202,22 @@ def has_decent_angles(corners, lo_threshold_deg=30, hi_threshold_deg=150):
 
     return True
 
-
 def process_frame(frame_color):
     # 1. Preprocessing
     binary = rgb_to_bin(frame_color)
     
     # 2. Morphological Edge (Dilation - Erosion)
-    kernel = np.ones((3,3), np.uint8)
-    dilated = cv2.dilate(binary, kernel)
-    eroded = cv2.erode(binary, kernel)
+    padded = np.pad(binary, 1, mode='edge')
+    shifts = [
+        padded[0:-2, 0:-2], padded[0:-2, 1:-1], padded[0:-2, 2:],
+        padded[1:-1, 0:-2],                     padded[1:-1, 2:],
+        padded[2:  , 0:-2], padded[2:  , 1:-1], padded[2:  , 2:]
+    ]
+    dilated = binary.copy()
+    eroded = binary.copy()
+    for shift in shifts:
+        dilated = np.maximum(dilated, shift)
+        eroded = np.minimum(eroded, shift)
     edge_map = dilated - eroded
     
     h, w = edge_map.shape
@@ -316,6 +250,9 @@ def process_frame(frame_color):
                             continue
 
                         pts = np.array(corners, np.int32).reshape((-1, 1, 2))
+                        centroid = np.mean(corners, axis=0)
+                        tag, rot = readtag(binary, corners)
+                        cv2.putText(output_img, f"ID:{tag}", (int(centroid[0])-10, int(centroid[1])), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 5)
                         cv2.polylines(output_img, [pts], True, (0, 255, 0), 2)
                         for c in corners:
                             cv2.circle(output_img, (int(c[0]), int(c[1])), 5, (0, 0, 255), -1)
@@ -356,3 +293,43 @@ def verify_tag_polarity(binary, corners, edge_depth=5):
     # (4 edges * edge_depth samples = 20 possible black hits)
     return black_pixel_count > 3
 
+def readtag(binary, corners):
+    centroid = np.mean(corners, axis=0)
+    orientation = 0
+    for ori in range(4):
+        pos = corners[ori]*0.4 + centroid*0.6
+        if binary[int(pos[1]), int(pos[0])] > 0: # white
+            orientation = ori
+            break
+    ans = 0
+    for i in range(4):
+        pos = corners[(orientation+i)%4]*0.1 + centroid*0.9
+        bit = binary[int(pos[1]), int(pos[0])] > 0
+        ans = (ans << 1) | (1-bit)
+    return ans, orientation
+
+def compute_homography(src_pts, dst_pts):
+    """
+    Computes the Homography matrix H such that dst = H * src.
+    src_pts: 4 corners from the image [(u1, v1), ...]
+    dst_pts: 4 corners of the target square [(0, 0), (200, 0), ...]
+    """
+    A = []
+    for i in range(4):
+        u, v = src_pts[i]
+        x, y = dst_pts[i]
+        # Two equations per point pair
+        A.append([-u, -v, -1,  0,  0,  0,  u*x,  v*x,  x])
+        A.append([ 0,  0,  0, -u, -v, -1,  u*y,  v*y,  y])
+    
+    A = np.array(A)
+    
+    # Solve Ah = 0 using SVD
+    # U, S, Vh = np.linalg.svd(A)
+    # The solution is the last row of Vh (or last column of V)
+    _, _, Vh = np.linalg.svd(A)
+    L = Vh[-1, :]
+    
+    # Reshape into 3x3 matrix and normalize
+    H = L.reshape(3, 3)
+    return H / H[2, 2]
