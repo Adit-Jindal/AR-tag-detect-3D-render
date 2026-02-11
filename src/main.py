@@ -1,36 +1,58 @@
 import cv2 # OpenCV - Only for video capture and display
 import argparse
 from utils import * # Define custom CV functions in utils.py
-import detect
+import identify
 import matplotlib.pyplot as plt
 
+
+def apply_overlay_overwrite(original_frame, overlay):
+    """
+    Overwrites pixels in the original frame where the overlay is non-zero.
+    """
+    # 1. Create a mask: True where ANY color channel is greater than 0
+    # .any(axis=-1) checks across the Blue, Green, and Red channels
+    mask = np.any(overlay > 0, axis=-1)
+
+    # 2. Use the mask to overwrite the original pixels
+    # This says: "At every [y, x] where mask is True, set frame color to overlay color"
+    output = original_frame.copy()
+    output[mask] = overlay[mask]
+
+    return output
 
 def main():
     parser = argparse.ArgumentParser(description="AR Tag Detection and Overlay")
     parser.add_argument("--video", type=str, help="Path to video file. If not provided, webcam (0) is used.", default=None)
     parser.add_argument("--template", type=str, help="Path to template image for overlay.", default=None)
     parser.add_argument("--model", type=str, help="Path to .obj model for 3D projection.", default=None)
-    
+    parser.add_argument("--sampling_rate", type=int, help="Process every Nth frame for efficiency.", default=1)
+
     args = parser.parse_args()
-    
+
     video_source = args.video if args.video else 0
     cap = cv2.VideoCapture(video_source)
-    
+
     if not cap.isOpened():
         print(f"Error opening source: {video_source}")
         return
-        
+
+    overlay_template = None
+    i = 0
     while cap.isOpened():
         ret, frame = cap.read()
         if not ret:
             break
+        if overlay_template is None:
+            overlay_template = np.zeros_like(frame)
 
-        # frame = task1.rgb_to_bin(frame)
-        # frame = task1.edge_by_xor(frame)
-        frame = detect.process_frame(frame)
+        i = (i+1) % args.sampling_rate
+        if (i == 0):
+            overlay_template = identify.process_frame(frame)
+
+        frame = apply_overlay_overwrite(frame, overlay_template)
 
         cv2.imshow("Frame", frame)
-        
+
         c = cv2.waitKey(1) & 0xFF
         if c == ord('q'):
             break            
@@ -40,14 +62,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-
-# 1. find edge pixels
-# 2. make lines
-# 3. filter them based on thick border edge
-# 4. cluster them
-# 5. find intersections
-# 6. make quads
-# 7. filter quads based on interior being dark
-# 8. find homography

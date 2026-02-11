@@ -13,69 +13,6 @@ def rgb_to_bin(frame):
     result = (gray > 0.8).astype(np.float32)
     return result
 
-def get_binary_edge_map(binary):
-    
-    # 2. Morphological Gradient (Manual 3x3 Dilation/Erosion)
-    # We use a 3x3 structuring element (box)
-    pad = 1
-    padded = np.pad(binary, ((pad, pad), (pad, pad)), mode='edge')
-    
-    dilated = np.zeros_like(binary)
-    eroded = np.zeros_like(binary)
-    
-    # Manual sliding window for max (dilation) and min (erosion)
-    for i in range(binary.shape[0]):
-        for j in range(binary.shape[1]):
-            window = padded[i:i+3, j:j+3]
-            dilated[i, j] = np.max(window)
-            eroded[i, j] = np.min(window)
-            
-    # Gradient = Dilation - Erosion
-    # This leaves only pixels where white meets black (the edges)
-    edge_map = dilated - eroded
-    
-    return edge_map
-
-def extract_line_segments(edge_map, min_pixels=30):
-    from scipy.ndimage import label # For connected components //////// not allowed, just using for now
-    
-    # Group connected pixels
-    labeled_array, num_features = label(edge_map > 0)
-    segments = []
-    
-    for i in range(1, num_features + 1):
-        # Get coordinates of all pixels in this component
-        y, x = np.where(labeled_array == i)
-        
-        if len(x) < min_pixels:
-            continue
-            
-        # Fit line using PCA (Total Least Squares)
-        coords = np.vstack([x, y]).T
-        centroid = np.mean(coords, axis=0)
-        
-        # Center the data
-        centered = coords - centroid
-        # Singular Value Decomposition to find the principal direction
-        _, _, vh = np.linalg.svd(centered)
-        direction = vh[0] # The vector of the line
-        
-        # Project points onto the line to find endpoints
-        projections = centered @ direction
-        t_min, t_max = np.min(projections), np.max(projections)
-        
-        p1 = centroid + t_min * direction
-        p2 = centroid + t_max * direction
-        
-        segments.append({
-            'p1': p1, 
-            'p2': p2, 
-            'theta': np.arctan2(direction[1], direction[0]),
-            'support': len(x)
-        })
-        
-    return segments
-
 def walk_perimeter(edge_map, start_pos, global_visited):
     h, w = edge_map.shape
     path = []
@@ -166,45 +103,9 @@ def find_curvature_peaks(path, window=12, peak_threshold=0.15):
 
     return corners
 
-def has_decent_angles(corners, lo_threshold_deg=30, hi_threshold_deg=150):
-    lo_threshold, hi_threshold = np.deg2rad(lo_threshold_deg), np.deg2rad(hi_threshold_deg)
-    cross_sign = None
-
-    for i in range(4):
-        prev = corners[(i - 1) % 4]
-        curr = corners[i]
-        next = corners[(i + 1) % 4]
-
-        v1 = (np.float64)(prev - curr)
-        v2 = (np.float64)(next - curr)
-
-        cross_z = v1[0] * v2[1] - v1[1] * v2[0]
-
-        if np.isclose(cross_z, 0):
-            return False  # collinear → not strictly convex
-
-        sign = np.sign(cross_z)
-
-        if cross_sign is None:
-            cross_sign = sign
-        elif sign != cross_sign:
-            return False  # concave or self-intersecting
-
-        # normalize
-        v1 /= np.linalg.norm(v1)
-        v2 /= np.linalg.norm(v2)
-
-        # angle between vectors
-        angle = np.arccos(np.clip(np.dot(v1, v2), -1.0, 1.0))
-
-        if angle < lo_threshold or angle > hi_threshold:
-            return False  # sharp orb blunt corner found
-
-    return True
-
-def process_frame(frame_color):
+def get_contours(binary):
     # 1. Preprocessing
-    binary = rgb_to_bin(frame_color)
+    # binary = rgb_to_bin(frame_color)
     
     # 2. Morphological Edge (Dilation - Erosion)
     padded = np.pad(binary, 1, mode='edge')
@@ -222,7 +123,7 @@ def process_frame(frame_color):
     
     h, w = edge_map.shape
     global_visited = np.zeros_like(edge_map, dtype=bool)
-    output_img = frame_color.copy()
+    all_corners = []
 
     # 3. Scanning loop
     for y in range(0, h, 2):
@@ -231,82 +132,15 @@ def process_frame(frame_color):
                 path = walk_perimeter(edge_map, (x, y), global_visited)
                 
                 if len(path) > 100: # Filter noise
-                    # Draw the walk path in blue
-                    for pt in path:
-                        output_img[pt[1]][pt[0]] = [255, 0, 0]
-                        
                     corners = np.array(find_curvature_peaks(path))
                     # Sort corners in clockwise order
                     centroid = np.mean(corners, axis=0)
                     angles = np.arctan2(corners[:, 1] - centroid[1], corners[:, 0] - centroid[0])
                     corners = corners[np.argsort(angles)]
+
+                    all_corners.append(corners)
                     
-                    # 4. If exactly 4 corners, highlight as a candidate
-                    if len(corners) == 4:
-                        print(f"Found quad with corners: {corners}")
-                        if not has_decent_angles(corners):
-                            continue
-                        if not verify_tag_polarity(binary, np.array(corners)):
-                            continue
-
-                        pts = np.array(corners, np.int32).reshape((-1, 1, 2))
-                        centroid = np.mean(corners, axis=0)
-                        tag, rot = readtag(binary, corners)
-                        cv2.putText(output_img, f"ID:{tag}", (int(centroid[0])-10, int(centroid[1])), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 5)
-                        cv2.polylines(output_img, [pts], True, (0, 255, 0), 2)
-                        for c in corners:
-                            cv2.circle(output_img, (int(c[0]), int(c[1])), 5, (0, 0, 255), -1)
-                            
-    return output_img
-
-def verify_tag_polarity(binary, corners, edge_depth=5):
-    """
-    Checks if the edges of the quad are actually the thick black border.
-    """
-    # 1. Sort corners clockwise
-    centroid = np.mean(corners, axis=0)
-    
-    h, w = binary.shape
-    black_pixel_count = 0
-    
-    # 2. Check the midpoint of each of the 4 edges
-    for i in range(4):
-        p1 = corners[i]
-        p2 = corners[(i + 1) % 4]
-        mid = (p1 + p2) / 2
-        
-        # We sample a small 3x3 patch at the midpoint
-        # Since our 'walk' was on the outermost edge, 'mid' is on the black/white boundary
-        # Let's look 2-3 pixels 'inward' towards the centroid
-        vec_to_center = centroid - mid
-        vec_to_center /= np.linalg.norm(vec_to_center)
-
-        edge_depth = np.linalg.norm(p1 - p2) / 8
-        
-        sample_pt = mid + vec_to_center * edge_depth
-        sx, sy = int(sample_pt[0]), int(sample_pt[1])
-        if 0 <= sx < w and 0 <= sy < h:
-            if binary[sy, sx] == 0: # If it's black
-                black_pixel_count += 1
-
-    # If most of our inward samples are black, it's the tag border!
-    # (4 edges * edge_depth samples = 20 possible black hits)
-    return black_pixel_count > 3
-
-def readtag(binary, corners):
-    centroid = np.mean(corners, axis=0)
-    orientation = 0
-    for ori in range(4):
-        pos = corners[ori]*0.4 + centroid*0.6
-        if binary[int(pos[1]), int(pos[0])] > 0: # white
-            orientation = ori
-            break
-    ans = 0
-    for i in range(4):
-        pos = corners[(orientation+i)%4]*0.1 + centroid*0.9
-        bit = binary[int(pos[1]), int(pos[0])] > 0
-        ans = (ans << 1) | (1-bit)
-    return ans, orientation
+    return all_corners
 
 def compute_homography(src_pts, dst_pts):
     """
