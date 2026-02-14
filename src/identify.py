@@ -86,7 +86,6 @@ def desired_quad(binary, corners):
     return True
 
 
-
 def readtag(binary, corners):
     """
     Decode the tag ID and orientation by sampling the interior bits.
@@ -101,7 +100,7 @@ def readtag(binary, corners):
     ans = 0
     for i in range(4):
         pos = corners[(orientation-i)%4]*0.1 + centroid*0.9
-        bit = binary[int(pos[1]), int(pos[0])] == 0
+        bit = binary[int(pos[1]), int(pos[0])] == 1
         ans = (ans << 1) | bit
     return ans, orientation
 

@@ -141,29 +141,3 @@ def get_contours(binary):
                     all_corners.append(corners)
                     
     return all_corners
-
-def compute_homography(src_pts, dst_pts):
-    """
-    Computes the Homography matrix H such that dst = H * src.
-    src_pts: 4 corners from the image [(u1, v1), ...]
-    dst_pts: 4 corners of the target square [(0, 0), (200, 0), ...]
-    """
-    A = []
-    for i in range(4):
-        u, v = src_pts[i]
-        x, y = dst_pts[i]
-        # Two equations per point pair
-        A.append([-u, -v, -1,  0,  0,  0,  u*x,  v*x,  x])
-        A.append([ 0,  0,  0, -u, -v, -1,  u*y,  v*y,  y])
-    
-    A = np.array(A)
-    
-    # Solve Ah = 0 using SVD
-    # U, S, Vh = np.linalg.svd(A)
-    # The solution is the last row of Vh (or last column of V)
-    _, _, Vh = np.linalg.svd(A)
-    L = Vh[-1, :]
-    
-    # Reshape into 3x3 matrix and normalize
-    H = L.reshape(3, 3)
-    return H / H[2, 2]

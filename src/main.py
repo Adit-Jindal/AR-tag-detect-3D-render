@@ -2,6 +2,7 @@ import cv2 # OpenCV - Only for video capture and display
 import argparse
 from utils import * # Define custom CV functions in utils.py
 import identify
+import superimpose
 import matplotlib.pyplot as plt
 
 
@@ -26,38 +27,65 @@ def main():
     parser.add_argument("--template", type=str, help="Path to template image for overlay.", default=None)
     parser.add_argument("--model", type=str, help="Path to .obj model for 3D projection.", default=None)
     parser.add_argument("--sampling_rate", type=int, help="Process every Nth frame for efficiency.", default=1)
+    parser.add_argument("--task", type=int, choices=[1, 2, 3], help="Task number to execute (1, 2, or 3).", default=1)
 
     args = parser.parse_args()
 
     video_source = args.video if args.video else 0
+    task = args.task
     cap = cv2.VideoCapture(video_source)
 
     if not cap.isOpened():
         print(f"Error opening source: {video_source}")
         return
 
-    overlay_template = None
-    i = 0
-    while cap.isOpened():
-        ret, frame = cap.read()
-        if not ret:
-            break
-        if overlay_template is None:
-            overlay_template = np.zeros_like(frame)
+    if task == 1:
+        overlay_template = None
+        i = 0
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if overlay_template is None:
+                overlay_template = np.zeros_like(frame)
 
-        i = (i+1) % args.sampling_rate
-        if (i == 0):
-            overlay_template = identify.process_frame(frame)
+            i = (i+1) % args.sampling_rate
+            if (i == 0):
+                overlay_template = identify.process_frame(frame)
 
-        frame = apply_overlay_overwrite(frame, overlay_template)
+            frame = apply_overlay_overwrite(frame, overlay_template)
 
-        cv2.imshow("Frame", frame)
+            cv2.imshow("Frame", frame)
 
-        c = cv2.waitKey(1) & 0xFF
-        if c == ord('q'):
-            break            
-    cap.release()
-    cv2.destroyAllWindows()
+            c = cv2.waitKey(1) & 0xFF
+            if c == ord('q'):
+                break            
+        cap.release()
+        cv2.destroyAllWindows()
+
+    elif task == 2:
+        overlay_template = None
+        i = 0
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if overlay_template is None:
+                overlay_template = np.zeros_like(frame)
+
+            i = (i+1) % args.sampling_rate
+            if (i == 0):
+                overlay_template = superimpose.superimpose(frame, './assets/iitd_logo_template.jpg')
+
+            frame = apply_overlay_overwrite(frame, overlay_template)
+
+            cv2.imshow("Frame", frame)
+
+            c = cv2.waitKey(1) & 0xFF
+            if c == ord('q'):
+                break
+        cap.release()
+        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
