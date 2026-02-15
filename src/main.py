@@ -2,11 +2,11 @@ import cv2 # OpenCV - Only for video capture and display
 import argparse
 from utils import * # Define custom CV functions in utils.py
 import identify
+import detect
 import superimpose
 import matplotlib.pyplot as plt
 import ar
 import utils
-
 
 def apply_overlay_overwrite(original_frame, overlay):
     """
@@ -57,6 +57,7 @@ def main():
                 overlay_template = identify.process_frame(frame)
 
             frame = apply_overlay_overwrite(frame, overlay_template)
+            # frame = detect.rgb_to_bin(frame)
 
             cv2.imshow("Frame", frame)
 

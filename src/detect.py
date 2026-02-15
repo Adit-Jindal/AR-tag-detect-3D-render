@@ -1,17 +1,61 @@
 import numpy as np
 import cv2
 
-def rgb_to_bin(frame):
-    """
-    Converts RGB to binary using a simple thresholding method.
+# def rgb_to_bin(frame):
+#     """
+#     Converts RGB to binary using a simple thresholding method.
 
-    Parameter : numpy array of shape (H, W, 3) representing the RGB image.
-    """
-    weights = np.array([0.114, 0.587, 0.299], dtype=np.float32)
-    gray = frame @ weights
-    gray = gray.astype(np.float32) / 255.0
-    result = (gray > 0.8).astype(np.float32)
-    return result
+#     Parameter : numpy array of shape (H, W, 3) representing the RGB image.
+#     """
+#     weights = np.array([0.114, 0.587, 0.299], dtype=np.float32)
+#     gray = frame @ weights
+#     gray = gray.astype(np.float32) / 255.0
+#     result = (gray > 0.8).astype(np.float32)
+#     return result
+
+
+# def rgb_to_bin(frame, grid_size=4, k=0.5):
+#     """
+#     gray: 2D grayscale numpy array (uint8)
+#     grid_size: 2 (for 4 regions) or 3 (for 9 regions)
+#     k: scaling factor for variance
+
+#     returns: binary image (0/255)
+#     """
+
+#     weights = np.array([0.114, 0.587, 0.299], dtype=np.float32)
+#     gray = frame @ weights
+
+#     h, w = gray.shape
+#     binary = np.zeros_like(gray, dtype=np.uint8)
+
+#     # Region sizes
+#     region_h = h // grid_size
+#     region_w = w // grid_size
+
+#     for i in range(grid_size):
+#         for j in range(grid_size):
+
+#             # Define region bounds
+#             y_start = i * region_h
+#             y_end = (i + 1) * region_h if i < grid_size - 1 else h
+
+#             x_start = j * region_w
+#             x_end = (j + 1) * region_w if j < grid_size - 1 else w
+
+#             region = gray[y_start:y_end, x_start:x_end]
+
+#             mean = np.mean(region)
+#             variance = np.var(region)
+
+#             threshold = mean + k * variance
+
+#             # Apply threshold to region
+#             binary[y_start:y_end, x_start:x_end] = \
+#                 np.where(region > threshold, 255, 0)
+
+#     return binary
+
 
 def walk_perimeter(edge_map, start_pos, global_visited):
     h, w = edge_map.shape
@@ -141,3 +185,37 @@ def get_contours(binary):
                     all_corners.append(corners)
                     
     return all_corners
+
+def rgb_to_bin(image, block_size=224, C=4):
+    
+    #Adaptive mean threshold → binary (0 or 255).
+    #Everything becomes white (255) EXCEPT pixels significantly darker than the local mean.
+
+    weights = np.array([0.114, 0.587, 0.299], dtype=np.float32)
+    image = image @ weights
+    
+    img = image.astype(np.float64)
+    h, w = img.shape
+    pad = block_size // 2
+
+    # Build integral image (one extra row/col of zeros at top-left)
+    integral = np.pad(img, ((1, 0), (1, 0)), mode='constant', constant_values=0)
+    integral = integral.cumsum(axis=0).cumsum(axis=1)
+
+    # Block corner coordinates (clamped to image bounds)
+    y, x = np.mgrid[0:h, 0:w]
+    y1 = np.clip(y - pad, 0, h - 1)
+    y2 = np.clip(y + pad, 0, h - 1) + 1
+    x1 = np.clip(x - pad, 0, w - 1)
+    x2 = np.clip(x + pad, 0, w - 1) + 1
+
+    # Fast block sum from integral image
+    block_sum = (integral[y2, x2] - integral[y1, x2]
+                 - integral[y2, x1] + integral[y1, x1])
+    block_count = (y2 - y1) * (x2 - x1)
+    local_mean = block_sum / block_count
+
+    # Dark pixels -> black (0), everything else -> white (255)
+    threshold = local_mean - C
+    binary = np.where(img < threshold, 0, 255).astype(np.uint8)
+    return binary
