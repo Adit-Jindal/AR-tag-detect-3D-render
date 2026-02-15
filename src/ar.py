@@ -131,17 +131,5 @@ def impose_3d_obj(color_frame, K):
             
             R, t = pose_from_homography(H, K)
             projection = build_projection_matrix(K, R, t)
-            
-            # To test the corners:
-            # These should land EXACTLY on your image corners
-            test_points = np.array([
-                [0, 0, 0, 1], 
-                [199, 0, 0, 1], 
-                [199, 199, 0, 1], 
-                [0, 199, 0, 1]
-            ]).T
-            
-            projected = projection @ test_points
-            projected /= projected[2, :] # Divide by W
         
-            return projected # Should match 'corners'
+            return projection

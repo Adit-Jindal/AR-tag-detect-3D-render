@@ -99,7 +99,8 @@ def main():
         namespace = {"np":np}
         exec(code, namespace)
         K = namespace["K"]
-        print(K)
+        obj = OBJ('./assets/model3.obj', swapyz=True)
+
         overlay_template = None
         i = 0
         while cap.isOpened():
@@ -113,7 +114,7 @@ def main():
             if (i==0):
                 proj = ar.impose_3d_obj(frame, K)
                 if proj is not None:
-                    overlay_template = render(frame, OBJ('./assets/model1.obj'), proj, np.zeros((200,200)))
+                    overlay_template = render(frame, obj, proj, np.zeros((200,200)))
             
             cv2.imshow("Frame", overlay_template)
 

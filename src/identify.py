@@ -49,9 +49,11 @@ def verify_tag_polarity(binary, corners, edge_depth=5):
     centroid = np.mean(corners, axis=0)
     
     h, w = binary.shape
-    black_pixel_count = 0
+    black_count = 0
+    white_count = 0
     
     # 2. Check the midpoint of each of the 4 edges
+    # 2. Check the midpoint of each of the 4 edges AND the corners
     for i in range(4):
         p1 = corners[i]
         p2 = corners[(i + 1) % 4]
@@ -61,24 +63,51 @@ def verify_tag_polarity(binary, corners, edge_depth=5):
         # Since our 'walk' was on the outermost edge, 'mid' is on the black/white boundary
         # Let's look 2-3 pixels 'inward' towards the centroid
         vec_to_center = centroid - mid
-        vec_to_center /= np.linalg.norm(vec_to_center)
+        dist = np.linalg.norm(vec_to_center)
+        if dist > 0: vec_to_center /= dist
 
         edge_depth = np.linalg.norm(p1 - p2) / 8
         
+        # Check Midpoint (INWARD -> BLACK)
         sample_pt = mid + vec_to_center * edge_depth
         sx, sy = int(sample_pt[0]), int(sample_pt[1])
         if 0 <= sx < w and 0 <= sy < h:
             if binary[sy, sx] == 0: # If it's black
-                black_pixel_count += 1
+                black_count += 1
+        
+        # Check corner p1 (OUTWARD -> WHITE)
+        vec_corner = centroid - p1
+        dist_c = np.linalg.norm(vec_corner)
+        if dist_c > 0: vec_corner /= dist_c
+        
+        # Move OUTWARD
+        sample_corner = p1 - vec_corner * (edge_depth * 1.2)
+        cx, cy = int(sample_corner[0]), int(sample_corner[1])
+        if 0 <= cx < w and 0 <= cy < h:
+            if binary[cy, cx] > 0: # If it's white
+                white_count += 1
 
-    # If most of our inward samples are black, it's the tag border!
-    # (4 edges * edge_depth samples = 20 possible black hits)
-    return black_pixel_count > 3
+    # If most of our samples match expectations
+    # We now check 8 points (4 mids + 4 corners). Allow some noise.
+    return black_count >= 3 and white_count >= 3
 
 def desired_quad(binary, corners):
     """
     Checks for validity (or desirability) of the quad
     """
+    # 1. Check Area (Shoelace formula) to reject small noise
+    x = corners[:, 0]
+    y = corners[:, 1]
+    area = 0.5 * np.abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))
+    if area < 400: 
+        return False
+
+    # 2. Check Aspect Ratio to reject long strips
+    sides = [np.linalg.norm(corners[i] - corners[(i+1)%4]) for i in range(4)]
+    # A square in perspective shouldn't have one side 4x longer than another
+    if max(sides) > 4.0 * min(sides):
+        return False
+
     if not has_decent_angles(corners):
         return False
     if not verify_tag_polarity(binary, np.array(corners)):

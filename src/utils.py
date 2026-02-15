@@ -120,10 +120,15 @@ def render(img, obj, projection, model, color=False):
         points[:,0] += w / 2
         points[:,1] += h / 2
         # points = np.array([[p[0] + w / 2, p[1] + h / 2, p[2]] for p in points])
-        print(points)
-        dst = cv2.perspectiveTransform(points.reshape(-1, 1, 3), projection)
-        imgpts = np.int32(dst)
-        print("Img: ", dst)
+        
+        # Manual Projection: P (3x4) * X (4xN) -> x (3xN)
+        ones = np.ones((points.shape[0], 1))
+        points_hom = np.hstack([points, ones])
+        dst = (projection @ points_hom.T).T
+        
+        # Normalize homogeneous coordinates (x/z, y/z)
+        imgpts = np.int32(dst[:, :2] / dst[:, 2:3])
+
         if color is False:
             cv2.fillConvexPoly(img, imgpts, DEFAULT_COLOR)
         else:
