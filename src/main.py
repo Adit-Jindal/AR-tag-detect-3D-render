@@ -4,6 +4,8 @@ from utils import * # Define custom CV functions in utils.py
 import identify
 import superimpose
 import matplotlib.pyplot as plt
+import ar
+import utils
 
 
 def apply_overlay_overwrite(original_frame, overlay):
@@ -28,6 +30,7 @@ def main():
     parser.add_argument("--model", type=str, help="Path to .obj model for 3D projection.", default=None)
     parser.add_argument("--sampling_rate", type=int, help="Process every Nth frame for efficiency.", default=1)
     parser.add_argument("--task", type=int, choices=[1, 2, 3], help="Task number to execute (1, 2, or 3).", default=1)
+    parser.add_argument("--intrinsics", type=str, help="Path to camera intrinsics file (for Task 3).", default="./assets/videos_and_intrinsics/intrinsics.txt")
 
     args = parser.parse_args()
 
@@ -80,6 +83,38 @@ def main():
             frame = apply_overlay_overwrite(frame, overlay_template)
 
             cv2.imshow("Frame", frame)
+
+            c = cv2.waitKey(1) & 0xFF
+            if c == ord('q'):
+                break
+        cap.release()
+        cv2.destroyAllWindows()
+
+    elif task == 3:
+        K = None
+        K_path = args.intrinsics
+        with open(K_path) as f:
+            code = f.read()
+        namespace = {"np":np}
+        exec(code, namespace)
+        K = namespace["K"]
+        print(K)
+        overlay_template = None
+        i = 0
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if overlay_template is None:
+                overlay_template = frame
+
+            i = (i+1) % args.sampling_rate
+            if (i==0):
+                proj = ar.impose_3d_obj(frame, K)
+                if proj is not None:
+                    overlay_template = render(frame, OBJ('./assets/model1.obj'), proj, np.zeros((200,200)))
+            
+            cv2.imshow("Frame", overlay_template)
 
             c = cv2.waitKey(1) & 0xFF
             if c == ord('q'):

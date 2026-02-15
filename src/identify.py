@@ -99,7 +99,7 @@ def readtag(binary, corners):
             break
     ans = 0
     for i in range(4):
-        pos = corners[(orientation+1+i)%4]*0.1 + centroid*0.9
+        pos = corners[(orientation+1-i)%4]*0.1 + centroid*0.9
         bit = binary[int(pos[1]), int(pos[0])] == 1
         ans = (ans << 1) | bit
     return ans, orientation

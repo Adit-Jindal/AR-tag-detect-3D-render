@@ -102,18 +102,28 @@ def render(img, obj, projection, model, color=False):
         model: The reference image representing the surface to be augmented.
         color: Whether to render in color. Defaults to False.
     """
-    DEFAULT_COLOR = (0, 0, 0)
-    vertices = obj.vertices
-    scale_matrix = np.eye(3) * 3
-    h, w = model.shape
+    DEFAULT_COLOR = (0, 0, 100)
+    vertices = np.array(obj.vertices)
+    h, w = model.shape[:2]
+    min_bounds = vertices.min(axis=0)
+    max_bounds = vertices.max(axis=0)
+    model_center = (min_bounds + max_bounds) / 2
+    size = max_bounds - min_bounds
+    max_side = np.max(size)
+    scale_factor = 200.0 / max_side
+    scale_factor *= 1.2
 
     for face in obj.faces:
         face_vertices = face[0]
         points = np.array([vertices[vertex - 1] for vertex in face_vertices])
-        points = np.dot(points, scale_matrix)
-        points = np.array([[p[0] + w / 2, p[1] + h / 2, p[2]] for p in points])
+        points = (points - model_center) * scale_factor
+        points[:,0] += w / 2
+        points[:,1] += h / 2
+        # points = np.array([[p[0] + w / 2, p[1] + h / 2, p[2]] for p in points])
+        print(points)
         dst = cv2.perspectiveTransform(points.reshape(-1, 1, 3), projection)
         imgpts = np.int32(dst)
+        print("Img: ", dst)
         if color is False:
             cv2.fillConvexPoly(img, imgpts, DEFAULT_COLOR)
         else:
