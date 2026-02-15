@@ -89,7 +89,7 @@ def verify_tag_polarity(binary, corners, edge_depth=5):
 
     # If most of our samples match expectations
     # We now check 8 points (4 mids + 4 corners). Allow some noise.
-    return black_count >= 3 and white_count >= 3
+    return black_count > 3 and white_count > 3
 
 def desired_quad(binary, corners):
     """
@@ -120,18 +120,35 @@ def readtag(binary, corners):
     Decode the tag ID and orientation by sampling the interior bits.
     """
     centroid = np.mean(corners, axis=0)
-    orientation = 0
-    for ori in range(4):
-        pos = corners[ori]*0.4 + centroid*0.6
-        if binary[int(pos[1]), int(pos[0])] > 0: # white
-            orientation = ori+1
-            break
-    ans = 0
+    
+    # 1. Find the white orientation marker (Bottom-Left)
+    # The marker is at grid (5,2) which is the Bottom-Left of the inner 4x4 block.
+    br_idx = 0
     for i in range(4):
-        pos = corners[(orientation+1-i)%4]*0.1 + centroid*0.9
-        bit = binary[int(pos[1]), int(pos[0])] == 1
-        ans = (ans << 1) | bit
-    return ans, orientation
+        # Sample 40% from corner to centroid (inner border region)
+        pos = corners[i]*0.4 + centroid*0.6
+        if binary[int(pos[1]), int(pos[0])] > 0: # Found the white corner
+            br_idx = i
+            break
+            
+    # If bl_idx is Bottom-Left, then Top-Left is the next one clockwise
+    tl_idx = (br_idx + 2) % 4
+    
+    # 2. Read ID bits
+    # Re-order corners so [0]=TL, [1]=TR, [2]=BR, [3]=BL
+    ordered_corners = np.roll(corners, -tl_idx, axis=0)
+    
+    tag_id = 0
+    # Sample bits: TL(Bit1), TR(Bit2), BR(Bit3), BL(Bit4)
+    # These are in the innermost 2x2 block, very close to centroid
+    for i in range(3, -1, -1):
+        # Sample 15% from corner to centroid (innermost region)
+        pos = ordered_corners[i]*0.15 + centroid*0.85
+        bit = 1 if binary[int(pos[1]), int(pos[0])] > 0 else 0
+        # Construct ID: Bit1 is LSB
+        tag_id = tag_id | (bit << i)
+        
+    return tag_id, tl_idx
 
 def process_frame(frame_color):
     """

@@ -124,10 +124,10 @@ def impose_3d_obj(color_frame, K):
             # FIX: Homography MUST be World -> Image
             # Old: compute_homography(corners, src_pts)
             # New: compute_homography(world_pts, corners)
-            _, orientation = identify.readtag(binary, corners)
-            world_pts = np.roll(world_pts, -orientation+1)
+            _, tl_idx = identify.readtag(binary, corners)
+            ordered_corners = np.roll(corners, -tl_idx, axis=0)
 
-            H = compute_homography(world_pts, corners)
+            H = compute_homography(world_pts, ordered_corners)
             
             R, t = pose_from_homography(H, K)
             projection = build_projection_matrix(K, R, t)

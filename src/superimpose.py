@@ -39,10 +39,10 @@ def overlay_warped_picture(binary, overlay_image, picture_address, corners):
     picture = cv2.imread(picture_address)
     h, w = picture.shape[:2]
     src_pts = np.array([[0, 0], [w-1, 0], [w-1, h-1], [0, h-1]], dtype=np.float32)
-    _, orientation = readtag(binary, corners)
-    src_pts = np.roll(src_pts, -orientation+1) # Rotate corners to match orientation
+    _, tl_idx = readtag(binary, corners)
+    ordered_corners = np.roll(corners, -tl_idx, axis=0) # Rotate corners to match orientation
     # 2. Compute Inverse Homography: 
-    H_inv = compute_homography(corners, src_pts)
+    H_inv = compute_homography(ordered_corners, src_pts)
     
     # 3. Define Bounding Box of the tag in the scene
     pts = np.array(corners)
